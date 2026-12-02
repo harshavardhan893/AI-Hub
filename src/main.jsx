@@ -1,5 +1,5 @@
 
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import {
   Search,
@@ -13,9 +13,14 @@ import {
   Star,
   Zap,
   Bot,
-  ChevronRight
+  ChevronRight,
+  History,
+  Trash2,
+  Clock,
+  ArrowLeft
 } from 'lucide-react';
 import './style.css';
+import { supabase } from './supabase';
 
 const categories = [
   {
@@ -127,7 +132,6 @@ const descriptions = {
   'GrammarFix AI': 'Improve grammar, clarity and spelling.',
   'ParaphrasePro AI': 'Rewrite text in a new style.',
   'PlagiarismCheck AI': 'Review text for potential originality concerns.',
-
   'AdCopy Genius': 'Create persuasive advertising copy.',
   'BrandName AI': 'Brainstorm memorable brand names.',
   'SloganMaker AI': 'Generate catchy slogans.',
@@ -138,7 +142,6 @@ const descriptions = {
   'BusinessPlan AI': 'Outline a business plan.',
   'CustomerPersona AI': 'Build useful customer profiles.',
   'CampaignPlanner AI': 'Plan a marketing campaign.',
-
   'LogoMaker AI': 'Explore logo concepts and directions.',
   'PosterGen AI': 'Create promotional poster concepts.',
   'ThumbnailCraft AI': 'Plan attention-grabbing thumbnails.',
@@ -149,7 +152,6 @@ const descriptions = {
   'InteriorDesign AI': 'Explore interior design ideas.',
   'FashionSketch AI': 'Develop fashion sketch concepts.',
   'InfographicMaker AI': 'Turn information into infographic outlines.',
-
   'VideoScript AI': 'Write engaging video scripts.',
   'VideoEditor AI': 'Plan edits and video workflows.',
   'VoiceoverGen AI': 'Prepare narration and voiceover scripts.',
@@ -160,7 +162,6 @@ const descriptions = {
   'VideoSummarizer AI': 'Summarize video transcripts.',
   'AnimationStudio AI': 'Plan animated scenes.',
   'LipSync AI': 'Plan audio and lip-sync workflows.',
-
   'MeetingMinutes AI': 'Turn notes into meeting minutes.',
   'TaskManager AI': 'Organize tasks and priorities.',
   'ScheduleGenius AI': 'Create realistic daily schedules.',
@@ -171,7 +172,6 @@ const descriptions = {
   'SpreadsheetGenius AI': 'Analyze spreadsheet data.',
   'DataVisualizer AI': 'Recommend charts for your data.',
   'WorkflowBuilder AI': 'Map and automate workflows.',
-
   'MathSolver AI': 'Work through math step by step.',
   'ScienceTutor AI': 'Understand scientific concepts.',
   'LanguageCoach AI': 'Practice language skills.',
@@ -182,7 +182,6 @@ const descriptions = {
   'CodingTutor AI': 'Learn programming step by step.',
   'HistoryExplorer AI': 'Explore historical topics.',
   'StudyPlanner AI': 'Build personalized study plans.',
-
   'BudgetPlanner AI': 'Plan a monthly budget.',
   'ExpenseTracker AI': 'Categorize and review spending.',
   'InvoiceMaker AI': 'Draft professional invoices.',
@@ -193,7 +192,6 @@ const descriptions = {
   'ProductResearch AI': 'Explore product opportunities.',
   'PricingOptimizer AI': 'Explore pricing approaches.',
   'ReviewAnalyzer AI': 'Summarize themes from customer reviews.',
-
   'MealPlanner AI': 'Plan meals for your week.',
   'RecipeGen AI': 'Create recipes from ingredients.',
   'FitnessCoach AI': 'Plan workouts and fitness routines.',
@@ -215,6 +213,69 @@ function App() {
   const [output, setOutput] = useState('');
   const [mobileMenu, setMobileMenu] = useState(false);
   const [loading, setLoading] = useState(false);
+
+  // Authentication state
+  const [session, setSession] = useState(null);
+  const [authLoading, setAuthLoading] = useState(true);
+  const [showAuth, setShowAuth] = useState(false);
+  const [authMode, setAuthMode] = useState('login');
+  const [authName, setAuthName] = useState('');
+  const [authEmail, setAuthEmail] = useState('');
+  const [authPassword, setAuthPassword] = useState('');
+  const [authMessage, setAuthMessage] = useState('');
+  const [authError, setAuthError] = useState('');
+  const [authSubmitting, setAuthSubmitting] = useState(false);
+
+  // History state
+  const [showHistory, setShowHistory] = useState(false);
+  const [historyItems, setHistoryItems] = useState([]);
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [historyError, setHistoryError] = useState('');
+  const [expandedHistoryId, setExpandedHistoryId] = useState(null);
+  const [deletingHistoryId, setDeletingHistoryId] = useState(null);
+
+  // Load Supabase session and listen for authentication events.
+  useEffect(() => {
+    let mounted = true;
+
+    const loadSession = async () => {
+      try {
+        const { data, error } = await supabase.auth.getSession();
+
+        if (error) throw error;
+
+        if (mounted) {
+          setSession(data.session);
+        }
+      } catch (error) {
+        console.error('Session loading error:', error.message);
+      } finally {
+        if (mounted) setAuthLoading(false);
+      }
+    };
+
+    loadSession();
+
+    const {
+      data: { subscription }
+    } = supabase.auth.onAuthStateChange((event, newSession) => {
+      setSession(newSession);
+      setAuthLoading(false);
+
+      if (event === 'PASSWORD_RECOVERY') {
+        setAuthMode('update_password');
+        setAuthPassword('');
+        setAuthError('');
+        setAuthMessage('');
+        setShowAuth(true);
+      }
+    });
+
+    return () => {
+      mounted = false;
+      subscription.unsubscribe();
+    };
+  }, []);
 
   const allTools = useMemo(
     () =>
@@ -244,14 +305,225 @@ function App() {
 
   const choose = tool => {
     setSelected(tool);
+    setShowHistory(false);
     setInput('');
     setOutput('');
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-  // Connect Generate button to the live Render backend
+  // Authentication handler
+  const handleAuth = async event => {
+    event.preventDefault();
+
+    setAuthError('');
+    setAuthMessage('');
+    setAuthSubmitting(true);
+
+    try {
+      if (authMode === 'register') {
+        if (authPassword.length < 6) {
+          throw new Error('Password must contain at least 6 characters.');
+        }
+
+        const { data, error } = await supabase.auth.signUp({
+          email: authEmail.trim(),
+          password: authPassword,
+          options: {
+            data: {
+              full_name: authName.trim()
+            }
+          }
+        });
+
+        if (error) throw error;
+
+        if (data.session && data.user) {
+          const { error: profileError } = await supabase
+            .from('profiles')
+            .upsert({
+              id: data.user.id,
+              full_name: authName.trim()
+            });
+
+          if (profileError) {
+            console.error('Profile save error:', profileError.message);
+          }
+
+          setAuthMessage('Registration successful! You are now logged in.');
+          setShowAuth(false);
+        } else {
+          setAuthMessage(
+            'Registration successful! Please check your email and confirm your account before logging in.'
+          );
+        }
+
+      } else if (authMode === 'forgot_password') {
+        if (!authEmail.trim()) {
+          throw new Error('Please enter your registered email address.');
+        }
+
+        const { error } = await supabase.auth.resetPasswordForEmail(
+          authEmail.trim(),
+          {
+            redirectTo: `${window.location.origin}/`
+          }
+        );
+
+        if (error) throw error;
+
+        setAuthMessage(
+          'Password reset email sent! Check your inbox and open the reset link.'
+        );
+        setAuthMode('login');
+        setAuthPassword('');
+
+      } else if (authMode === 'update_password') {
+        if (authPassword.length < 6) {
+          throw new Error('New password must contain at least 6 characters.');
+        }
+
+        const { error } = await supabase.auth.updateUser({
+          password: authPassword
+        });
+
+        if (error) throw error;
+
+        setAuthPassword('');
+        setShowAuth(false);
+        setAuthMode('login');
+        setAuthMessage('Your password has been updated successfully!');
+
+      } else {
+        const { data, error } = await supabase.auth.signInWithPassword({
+          email: authEmail.trim(),
+          password: authPassword
+        });
+
+        if (error) throw error;
+
+        if (data.user) {
+          const fullName =
+            data.user.user_metadata?.full_name ||
+            data.user.email?.split('@')[0] ||
+            'AI-Hub User';
+
+          const { error: profileError } = await supabase
+            .from('profiles')
+            .upsert({
+              id: data.user.id,
+              full_name: fullName
+            });
+
+          if (profileError) {
+            console.error('Profile save error:', profileError.message);
+          }
+        }
+
+        setShowAuth(false);
+        setAuthMessage('Login successful!');
+        setAuthPassword('');
+      }
+    } catch (error) {
+      setAuthError(error.message || 'Authentication failed.');
+    } finally {
+      setAuthSubmitting(false);
+    }
+  };
+
+  const handleLogout = async () => {
+    const { error } = await supabase.auth.signOut();
+
+    if (error) {
+      setAuthError(error.message);
+      return;
+    }
+
+    setSession(null);
+    setSelected(null);
+    setShowHistory(false);
+    setHistoryItems([]);
+    setOutput('');
+    setAuthMessage('You have been logged out.');
+  };
+
+  // Fetch the logged-in user's generation history.
+  const fetchHistory = async () => {
+    if (!session?.user?.id) {
+      setHistoryError('Please log in to view your generation history.');
+      return;
+    }
+
+    setHistoryLoading(true);
+    setHistoryError('');
+
+    try {
+      const { data, error } = await supabase
+        .from('generation_history')
+        .select('id, tool_name, category, prompt, response, created_at')
+        .eq('user_id', session.user.id)
+        .order('created_at', { ascending: false });
+
+      if (error) throw error;
+
+      setHistoryItems(data || []);
+    } catch (error) {
+      console.error('History fetch error:', error);
+      setHistoryError(error.message || 'Unable to load generation history.');
+    } finally {
+      setHistoryLoading(false);
+    }
+  };
+
+  // Delete one history record belonging to the logged-in user.
+  const deleteHistory = async id => {
+    if (!session?.user?.id) return;
+
+    const confirmed = window.confirm(
+      'Are you sure you want to delete this history item?'
+    );
+
+    if (!confirmed) return;
+
+    setDeletingHistoryId(id);
+    setHistoryError('');
+
+    try {
+      const { error } = await supabase
+        .from('generation_history')
+        .delete()
+        .eq('id', id)
+        .eq('user_id', session.user.id);
+
+      if (error) throw error;
+
+      setHistoryItems(items => items.filter(item => item.id !== id));
+
+      if (expandedHistoryId === id) {
+        setExpandedHistoryId(null);
+      }
+    } catch (error) {
+      console.error('History delete error:', error);
+      setHistoryError(error.message || 'Unable to delete history item.');
+    } finally {
+      setDeletingHistoryId(null);
+    }
+  };
+
+  // Open history and load records from Supabase.
+  const openHistory = async () => {
+    setSelected(null);
+    setShowHistory(true);
+    setMobileMenu(false);
+    setExpandedHistoryId(null);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+    await fetchHistory();
+  };
+
+  // Generate AI response and save it to Supabase.
   const generate = async () => {
     if (!input.trim() || loading) return;
+
+    if (!selected) return;
 
     setLoading(true);
     setOutput('Generating AI response...');
@@ -279,6 +551,22 @@ function App() {
       }
 
       setOutput(data.response);
+
+      if (session?.user?.id) {
+        const { error: historyError } = await supabase
+          .from('generation_history')
+          .insert({
+            user_id: session.user.id,
+            tool_name: selected.name,
+            category: selected.category,
+            prompt: input,
+            response: data.response
+          });
+
+        if (historyError) {
+          console.error('History save error:', historyError.message);
+        }
+      }
     } catch (error) {
       console.error('AI generation error:', error);
       setOutput('Error: ' + error.message);
@@ -287,13 +575,27 @@ function App() {
     }
   };
 
+  const openAuth = mode => {
+    setAuthMode(mode);
+    setAuthError('');
+    setAuthMessage('');
+    setAuthPassword('');
+    setShowAuth(true);
+  };
+
+  const isUpdatePassword = authMode === 'update_password';
+  const isForgotPassword = authMode === 'forgot_password';
+
   return (
     <div className={dark ? 'app dark' : 'app light'}>
       <header className="header">
         <a
           className="brand"
           href="#home"
-          onClick={() => setSelected(null)}
+          onClick={() => {
+            setSelected(null);
+            setShowHistory(false);
+          }}
         >
           <span className="brand-icon">
             <Sparkles size={19} />
@@ -304,9 +606,27 @@ function App() {
         </a>
 
         <nav className="nav">
-          <a href="#home" onClick={() => setSelected(null)}>Home</a>
-          <a href="#categories">Categories</a>
-          <a href="#tools">Explore tools</a>
+          <a
+            href="#home"
+            onClick={() => {
+              setSelected(null);
+              setShowHistory(false);
+            }}
+          >
+            Home
+          </a>
+          <a
+            href="#categories"
+            onClick={() => setShowHistory(false)}
+          >
+            Categories
+          </a>
+          <a
+            href="#tools"
+            onClick={() => setShowHistory(false)}
+          >
+            Explore tools
+          </a>
         </nav>
 
         <div className="header-actions">
@@ -317,6 +637,36 @@ function App() {
           >
             {dark ? <Sun size={18} /> : <Moon size={18} />}
           </button>
+
+          {!authLoading && session && (
+            <button
+              className="small-cta"
+              onClick={openHistory}
+              title="View your generation history"
+            >
+              <History size={16} />
+              History
+            </button>
+          )}
+
+          {authLoading ? (
+            <span className="small-cta">Checking account...</span>
+          ) : session ? (
+            <button
+              className="small-cta"
+              onClick={handleLogout}
+              title={session.user.email}
+            >
+              Logout
+            </button>
+          ) : (
+            <button
+              className="small-cta"
+              onClick={() => openAuth('login')}
+            >
+              Login / Sign up
+            </button>
+          )}
 
           <button
             className="menu-btn"
@@ -333,14 +683,333 @@ function App() {
 
       {mobileMenu && (
         <div className="mobile-nav">
-          <a href="#home">Home</a>
-          <a href="#categories">Categories</a>
-          <a href="#tools">Explore tools</a>
+          <a
+            href="#home"
+            onClick={() => {
+              setSelected(null);
+              setShowHistory(false);
+              setMobileMenu(false);
+            }}
+          >
+            Home
+          </a>
+          <a
+            href="#categories"
+            onClick={() => {
+              setShowHistory(false);
+              setMobileMenu(false);
+            }}
+          >
+            Categories
+          </a>
+          <a
+            href="#tools"
+            onClick={() => {
+              setShowHistory(false);
+              setMobileMenu(false);
+            }}
+          >
+            Explore tools
+          </a>
+
+          {session && (
+            <button
+              className="small-cta"
+              onClick={openHistory}
+            >
+              <History size={16} />
+              History
+            </button>
+          )}
+        </div>
+      )}
+
+      {showAuth && (
+        <div style={authStyles.overlay}>
+          <div style={authStyles.card}>
+            <button
+              type="button"
+              onClick={() => setShowAuth(false)}
+              style={authStyles.close}
+              aria-label="Close authentication"
+            >
+              <X size={22} />
+            </button>
+
+            <div style={authStyles.logo}>
+              <Sparkles size={28} />
+            </div>
+
+            <h2 style={authStyles.title}>
+              {authMode === 'login'
+                ? 'Welcome back!'
+                : authMode === 'register'
+                  ? 'Create your account'
+                  : authMode === 'forgot_password'
+                    ? 'Reset your password'
+                    : 'Choose a new password'}
+            </h2>
+
+            <p style={authStyles.subtitle}>
+              {authMode === 'login'
+                ? 'Log in to continue using AI-Hub.'
+                : authMode === 'register'
+                  ? 'Join AI-Hub and explore AI-powered tools.'
+                  : authMode === 'forgot_password'
+                    ? 'Enter your registered email. We will send you a password reset link.'
+                    : 'Enter a new password for your AI-Hub account.'}
+            </p>
+
+            <form onSubmit={handleAuth} style={authStyles.form}>
+              {authMode === 'register' && (
+                <input
+                  type="text"
+                  placeholder="Full name"
+                  value={authName}
+                  onChange={e => setAuthName(e.target.value)}
+                  required
+                  style={authStyles.input}
+                />
+              )}
+
+              {!isUpdatePassword && (
+                <input
+                  type="email"
+                  placeholder="Email address"
+                  value={authEmail}
+                  onChange={e => setAuthEmail(e.target.value)}
+                  required
+                  style={authStyles.input}
+                />
+              )}
+
+              {!isForgotPassword && (
+                <input
+                  type="password"
+                  placeholder={
+                    isUpdatePassword
+                      ? 'New password (minimum 6 characters)'
+                      : 'Password (minimum 6 characters)'
+                  }
+                  value={authPassword}
+                  onChange={e => setAuthPassword(e.target.value)}
+                  minLength={6}
+                  required
+                  style={authStyles.input}
+                />
+              )}
+
+              {authMode === 'login' && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAuthMode('forgot_password');
+                    setAuthError('');
+                    setAuthMessage('');
+                    setAuthPassword('');
+                  }}
+                  style={authStyles.forgotButton}
+                >
+                  Forgot password?
+                </button>
+              )}
+
+              {authError && (
+                <p style={authStyles.error}>{authError}</p>
+              )}
+
+              {authMessage && (
+                <p style={authStyles.success}>{authMessage}</p>
+              )}
+
+              <button
+                type="submit"
+                disabled={authSubmitting}
+                className="primary"
+                style={{ width: '100%', justifyContent: 'center' }}
+              >
+                {authSubmitting
+                  ? 'Please wait...'
+                  : authMode === 'login'
+                    ? 'Login'
+                    : authMode === 'register'
+                      ? 'Create account'
+                      : authMode === 'forgot_password'
+                        ? 'Send reset link'
+                        : 'Update password'}
+              </button>
+            </form>
+
+            {!isUpdatePassword && (
+              <p style={authStyles.switchText}>
+                {isForgotPassword
+                  ? 'Remember your password?'
+                  : authMode === 'login'
+                    ? "Don't have an account?"
+                    : 'Already have an account?'}
+                {' '}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAuthMode(
+                      isForgotPassword ? 'login' :
+                        authMode === 'login' ? 'register' : 'login'
+                    );
+                    setAuthError('');
+                    setAuthMessage('');
+                    setAuthPassword('');
+                  }}
+                  style={authStyles.switchButton}
+                >
+                  {isForgotPassword
+                    ? 'Back to Login'
+                    : authMode === 'login'
+                      ? 'Sign up'
+                      : 'Login'}
+                </button>
+              </p>
+            )}
+          </div>
+        </div>
+      )}
+
+      {authMessage && !showAuth && (
+        <div style={authStyles.notice}>
+          {authMessage}
+          <button
+            onClick={() => setAuthMessage('')}
+            style={authStyles.noticeClose}
+            aria-label="Dismiss message"
+          >
+            <X size={16} />
+          </button>
         </div>
       )}
 
       <main id="home">
-        {selected ? (
+        {showHistory ? (
+          <section className="tools-section history-section">
+            <button
+              className="back"
+              onClick={() => {
+                setShowHistory(false);
+                setSelected(null);
+              }}
+            >
+              <ArrowLeft size={16} />
+              Back to home
+            </button>
+
+            <div className="section-heading">
+              <div>
+                <span className="eyebrow">YOUR PERSONAL LIBRARY</span>
+                <h2>
+                  Generation <span>History</span>
+                </h2>
+                <p className="muted">
+                  View and manage your previous AI generations.
+                </p>
+              </div>
+
+              <button
+                className="filter-reset"
+                onClick={fetchHistory}
+                disabled={historyLoading}
+              >
+                {historyLoading ? 'Refreshing...' : 'Refresh history'}
+              </button>
+            </div>
+
+            {historyError && (
+              <div className="empty">
+                {historyError}
+              </div>
+            )}
+
+            {historyLoading ? (
+              <div className="empty">
+                <Clock size={22} />
+                <p>Loading your generation history...</p>
+              </div>
+            ) : historyItems.length === 0 && !historyError ? (
+              <div className="empty">
+                <History size={30} />
+                <h3>No history yet</h3>
+                <p>
+                  Your AI-generated content will appear here after you use a tool.
+                </p>
+              </div>
+            ) : (
+              <div className="history-list">
+                {historyItems.map(item => (
+                  <article className="history-card" key={item.id}>
+                    <div className="history-card-header">
+                      <div>
+                        <span className="eyebrow">
+                          {item.category || 'AI Tool'}
+                        </span>
+                        <h3>{item.tool_name}</h3>
+                        <p className="history-date">
+                          <Clock size={14} />
+                          {new Date(item.created_at).toLocaleString()}
+                        </p>
+                      </div>
+
+                      <button
+                        type="button"
+                        className="icon-btn history-delete"
+                        title="Delete history"
+                        onClick={() => deleteHistory(item.id)}
+                        disabled={deletingHistoryId === item.id}
+                      >
+                        {deletingHistoryId === item.id
+                          ? '...'
+                          : <Trash2 size={17} />}
+                      </button>
+                    </div>
+
+                    <div className="history-prompt">
+                      <strong>Prompt</strong>
+                      <p>{item.prompt}</p>
+                    </div>
+
+                    {expandedHistoryId === item.id ? (
+                      <div className="history-response">
+                        <strong>AI response</strong>
+                        <pre>{item.response}</pre>
+                        <button
+                          className="secondary"
+                          onClick={() =>
+                            navigator.clipboard?.writeText(item.response)
+                          }
+                        >
+                          Copy response
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        className="secondary history-view"
+                        onClick={() => setExpandedHistoryId(item.id)}
+                      >
+                        View full response
+                        <ChevronRight size={16} />
+                      </button>
+                    )}
+
+                    {expandedHistoryId === item.id && (
+                      <button
+                        className="secondary history-view"
+                        onClick={() => setExpandedHistoryId(null)}
+                      >
+                        Hide response
+                      </button>
+                    )}
+                  </article>
+                ))}
+              </div>
+            )}
+          </section>
+        ) : selected ? (
           <section className="tool-workspace">
             <button
               className="back"
@@ -399,6 +1068,9 @@ function App() {
 
               <p className="note">
                 Powered by AI-Hub and Groq AI.
+                {session
+                  ? ' Your generation will be saved to your account history.'
+                  : ' Log in to save your generation history.'}
               </p>
             </div>
           </section>
@@ -572,7 +1244,14 @@ function App() {
       </main>
 
       <footer>
-        <a className="brand" href="#home">
+        <a
+          className="brand"
+          href="#home"
+          onClick={() => {
+            setSelected(null);
+            setShowHistory(false);
+          }}
+        >
           <span className="brand-icon">
             <Sparkles size={16} />
           </span>
@@ -587,5 +1266,124 @@ function App() {
     </div>
   );
 }
+
+const authStyles = {
+  overlay: {
+    position: 'fixed',
+    inset: 0,
+    zIndex: 1000,
+    background: 'rgba(0,0,0,0.72)',
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: '20px'
+  },
+  card: {
+    position: 'relative',
+    width: '100%',
+    maxWidth: '420px',
+    background: '#151525',
+    color: '#ffffff',
+    border: '1px solid rgba(255,255,255,0.12)',
+    borderRadius: '20px',
+    padding: '35px',
+    boxShadow: '0 25px 80px rgba(0,0,0,0.4)'
+  },
+  close: {
+    position: 'absolute',
+    top: '15px',
+    right: '15px',
+    border: 'none',
+    background: 'transparent',
+    color: '#ffffff',
+    cursor: 'pointer'
+  },
+  logo: {
+    width: '55px',
+    height: '55px',
+    borderRadius: '15px',
+    background: 'linear-gradient(135deg,#7657ff,#bb5cff)',
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: '20px'
+  },
+  title: {
+    fontSize: '25px',
+    margin: '0 0 8px'
+  },
+  subtitle: {
+    color: '#aaaabe',
+    marginBottom: '25px'
+  },
+  form: {
+    display: 'flex',
+    flexDirection: 'column',
+    gap: '14px'
+  },
+  input: {
+    width: '100%',
+    boxSizing: 'border-box',
+    padding: '14px',
+    borderRadius: '9px',
+    border: '1px solid #414158',
+    background: '#222236',
+    color: '#ffffff',
+    fontSize: '15px'
+  },
+  error: {
+    color: '#ff7777',
+    fontSize: '14px',
+    margin: 0
+  },
+  success: {
+    color: '#69e6a5',
+    fontSize: '14px',
+    lineHeight: 1.5
+  },
+  switchText: {
+    textAlign: 'center',
+    color: '#aaaabe',
+    marginTop: '22px',
+    fontSize: '14px'
+  },
+  switchButton: {
+    border: 'none',
+    background: 'transparent',
+    color: '#ad91ff',
+    cursor: 'pointer',
+    fontWeight: 'bold'
+  },
+  forgotButton: {
+    alignSelf: 'flex-end',
+    border: 'none',
+    background: 'transparent',
+    color: '#ad91ff',
+    cursor: 'pointer',
+    fontWeight: 'bold',
+    padding: '0',
+    fontSize: '14px'
+  },
+  notice: {
+    position: 'fixed',
+    top: '85px',
+    right: '20px',
+    zIndex: 900,
+    maxWidth: '380px',
+    padding: '14px 18px',
+    borderRadius: '10px',
+    background: '#183c2c',
+    color: '#a6f5c8',
+    display: 'flex',
+    alignItems: 'center',
+    gap: '12px'
+  },
+  noticeClose: {
+    border: 'none',
+    background: 'transparent',
+    color: '#a6f5c8',
+    cursor: 'pointer'
+  }
+};
 
 createRoot(document.getElementById('root')).render(<App />);

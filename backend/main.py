@@ -1,18 +1,66 @@
 
 import os
+from pathlib import Path
 
 from dotenv import load_dotenv
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 from groq import Groq
+from supabase import create_client, Client
 
-# Load API key from backend/.env
-load_dotenv()
 
-app = FastAPI(title="AI-Hub API")
+# ==========================================
+# LOAD ENVIRONMENT VARIABLES
+# ==========================================
 
-# Allow frontend to connect to backend
+BASE_DIR = Path(__file__).resolve().parent
+
+load_dotenv(BASE_DIR / ".env", override=True)
+
+print("Environment variables loaded.")
+
+
+# ==========================================
+# SUPABASE DATABASE CONNECTION
+# ==========================================
+
+SUPABASE_URL = os.getenv("SUPABASE_URL")
+SUPABASE_KEY = os.getenv("SUPABASE_KEY")
+
+supabase: Client | None = None
+
+if SUPABASE_URL and SUPABASE_KEY:
+    try:
+        supabase = create_client(
+            SUPABASE_URL,
+            SUPABASE_KEY
+        )
+
+        print("Supabase client initialized successfully.")
+
+    except Exception as e:
+        print("Supabase initialization error:", repr(e))
+
+else:
+    print("Supabase URL or key is missing.")
+
+
+# ==========================================
+# FASTAPI APPLICATION
+# ==========================================
+
+app = FastAPI(
+    title="AI-Hub API",
+    description="Backend API for the AI-Hub platform",
+    version="1.0.0"
+)
+
+
+# ==========================================
+# CORS CONFIGURATION
+# ==========================================
+
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[
@@ -25,6 +73,10 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+
+# ==========================================
+# BASIC ENDPOINTS
+# ==========================================
 
 @app.get("/")
 def home():
@@ -49,15 +101,59 @@ def test_connection():
     }
 
 
-# Request format from frontend
+# ==========================================
+# SUPABASE DATABASE HEALTH CHECK
+# ==========================================
+
+@app.get("/api/db-test")
+def database_test():
+
+    if supabase is None:
+        raise HTTPException(
+            status_code=503,
+            detail="Supabase is not configured. Check backend environment variables."
+        )
+
+    try:
+        response = (
+            supabase
+            .table("connection_test")
+            .select("*")
+            .limit(1)
+            .execute()
+        )
+
+        return {
+            "message": "Supabase connection successful!",
+            "status": "success",
+            "rows_found": len(response.data)
+        }
+
+    except Exception as e:
+        print("Supabase database test error:", repr(e))
+
+        raise HTTPException(
+            status_code=500,
+            detail="Supabase request failed. Check the connection, API access and database permissions."
+        )
+
+
+# ==========================================
+# AI GENERATION REQUEST MODEL
+# ==========================================
+
 class GenerateRequest(BaseModel):
     tool_name: str
     category: str
     prompt: str
 
 
-# Category-based AI instructions
+# ==========================================
+# AI TOOL CATEGORY INSTRUCTIONS
+# ==========================================
+
 TOOL_CATEGORIES = {
+
     "Writing & Creative": (
         "You are an expert writing and creativity assistant. "
         "Help users write, edit, rewrite, brainstorm and create "
@@ -106,10 +202,14 @@ TOOL_CATEGORIES = {
         "Provide practical suggestions for everyday life, "
         "personal organization, travel and general wellbeing."
     ),
+
 }
 
 
-# AI generation endpoint
+# ==========================================
+# GROQ AI GENERATION ENDPOINT
+# ==========================================
+
 @app.post("/api/generate")
 def generate_ai_response(request: GenerateRequest):
 
@@ -118,13 +218,13 @@ def generate_ai_response(request: GenerateRequest):
     if not api_key:
         raise HTTPException(
             status_code=500,
-            detail="Groq API key is missing. Check your backend/.env file."
+            detail="Groq API key is missing. Check backend environment variables."
         )
 
     try:
+
         client = Groq(api_key=api_key)
 
-        # Use the category received directly from frontend
         category_instruction = TOOL_CATEGORIES.get(
             request.category,
             "You are a helpful AI assistant. Provide clear and useful answers."
@@ -140,7 +240,9 @@ def generate_ai_response(request: GenerateRequest):
         )
 
         response = client.chat.completions.create(
+
             model="openai/gpt-oss-20b",
+
             messages=[
                 {
                     "role": "system",
@@ -151,8 +253,10 @@ def generate_ai_response(request: GenerateRequest):
                     "content": request.prompt
                 }
             ],
+
             temperature=0.7,
             max_tokens=2048
+
         )
 
         result = response.choices[0].message.content
@@ -165,9 +269,10 @@ def generate_ai_response(request: GenerateRequest):
         }
 
     except Exception as e:
+
         print("AI generation error:", repr(e))
 
         raise HTTPException(
             status_code=500,
-            detail=f"AI generation failed: {str(e)}"
+            detail="AI generation failed. Please check the backend logs."
         )
